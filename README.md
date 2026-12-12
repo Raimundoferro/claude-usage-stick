@@ -1,3 +1,5 @@
+> **Rama `chispa`:** interfaz animada para la LilyGo T-Display S3 (LCD 1,9"). Para instalarla, sigue [INSTALAR.md](INSTALAR.md).
+
 <div align="center">
 
 # Claude Usage Stick
