@@ -1,4 +1,23 @@
-> **Rama `chispa`:** interfaz animada para la LilyGo T-Display S3 (LCD 1,9"). Para instalarla, sigue [INSTALAR.md](INSTALAR.md).
+# Claude Usage Stick · Chispa
+
+> Fork de [**claude-usage-stick**](https://github.com/oauramos/claude-usage-stick), un proyecto de [**oauramos**](https://github.com/oauramos) con [licencia MIT](LICENSE). El proyecto original, su firmware y su documentación son suyos; aquí se añade la interfaz Chispa.
+
+## Qué añade este fork
+
+Solo para la **LilyGo T-Display S3 de 1,9" con pantalla LCD**:
+
+- **Chispa**, una mascota animada cuyo color sigue la caché y cuya animación sigue tus sesiones de Claude Code.
+- **Barras de uso degradadas**, con la cuenta atrás hasta cada reinicio.
+- El **modelo en uso**, el proyecto y el contexto, enviados desde el PC por USB.
+
+**Para instalarlo, sigue [INSTALAR.md](INSTALAR.md).**
+
+> [!WARNING]
+> El flasher web y los enlaces de más abajo son del proyecto original e instalan **su versión, sin Chispa**.
+
+---
+
+A partir de aquí, el README original de oauramos.
 
 <div align="center">
 
