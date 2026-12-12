@@ -34,6 +34,7 @@
 #include "screens.h"
 #include "history.h"
 #include "news.h"
+#include "buddy.h"
 #ifdef MANGO_UI
 #include "status.h"
 #endif
@@ -61,6 +62,9 @@ static bool enterPin(char* pinOut, int maxLen) {
 #ifdef DUST_UI
             panelService();
             if (panelUnlockPending()) return false;
+#ifdef BOARD_TDISPLAY_S3
+            buddyPoll();
+#endif
 #endif
             if (halBtnAWasPressed()) { digits[pos] = (digits[pos] + 1) % 10; break; }
             if (halBtnBWasPressed()) { pos++; break; }
@@ -229,6 +233,9 @@ static void netPhaseLegacy() {
 void setup() {
     halInit();
     uiInit();
+#ifdef BOARD_TDISPLAY_S3
+    buddyBegin();
+#endif
 
     uiBootProgress(10, "Initializing...");
     delay(300);
@@ -294,6 +301,9 @@ void setup() {
 // ── Loop ───────────────────────────────────────────────
 void loop() {
     halUpdate();
+#ifdef BOARD_TDISPLAY_S3
+    buddyPoll();
+#endif
 
 #ifdef DUST_UI
     panelService();
@@ -386,7 +396,11 @@ void loop() {
     static bool eyesClosed = false;
 #ifdef DUST_UI
     // Blinking draws at mascot coordinates — only valid on the dashboard.
+#ifdef BOARD_TDISPLAY_S3
+    bool blinkScreen = false;   // Chispa replaces the mascot row and blinks itself
+#else
     bool blinkScreen = screensCurrent() == SCR_DASH;
+#endif
     if (!blinkScreen) eyesClosed = false;   // a screen change redrew them open
 #else
     const bool blinkScreen = true;

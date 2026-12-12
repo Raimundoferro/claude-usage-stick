@@ -10,6 +10,7 @@
 #include "ui.h"
 #include "history.h"
 #include "news.h"
+#include "buddy.h"
 
 static Screen        s_current      = SCR_DASH;
 static unsigned long s_advanceAtMs  = 0;   // next auto-advance (carousel)
@@ -33,7 +34,11 @@ void screensShow(Screen s) {
     s_current = s;
     switch (s) {
         case SCR_DASH:
+#ifdef BOARD_TDISPLAY_S3
+            buddyDraw();
+#else
             uiDashboard(g_usage, g_lastFetchMs, WiFi.RSSI(), halBatPercent());
+#endif
             break;
         case SCR_CHART: {
             static HistSlot slots[HIST_SLOTS];   // 672B — off the stack
@@ -85,6 +90,10 @@ void screensTick() {
         armDwell();
     }
 
+#ifdef BOARD_TDISPLAY_S3
+    if (s_current == SCR_DASH) buddyTick();
+#endif
+
     // Clock follows the minute, not the beat
     if (s_current == SCR_CLOCK) {
         time_t now = time(nullptr);
@@ -98,7 +107,9 @@ void screensTick() {
         s_lastBeatMs = nowMs;
         uiHeaderAlternate();
         if (s_current == SCR_DASH) {
+#ifndef BOARD_TDISPLAY_S3
             uiDashboardClock(g_usage, g_lastFetchMs, WiFi.RSSI());
+#endif
         } else {
             screensShow(s_current);   // sprite full redraw — flicker-free
         }
