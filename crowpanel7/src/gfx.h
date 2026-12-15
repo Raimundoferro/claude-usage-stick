@@ -101,3 +101,15 @@ static void loadFonts() {
     F14.load(VLW_F14); F18.load(VLW_F18); B18.load(VLW_B18);
     B26.load(VLW_B26); B46.load(VLW_B46); CLOCK_FONT.load(VLW_CLOCK);
 }
+
+// Rounded rectangle centred on (cx, cy), half sizes hw and hh.
+static void rrect(LGFX_Sprite& s, float cx, float cy, float hw, float hh, float r, RGB c, float alpha = 1) {
+    uint16_t* buf = (uint16_t*)s.getBuffer();
+    const int w = s.width(), h = s.height();
+    for (int y = max(0, (int)(cy - hh - 1)); y <= min(h - 1, (int)(cy + hh + 1)); y++)
+        for (int x = max(0, (int)(cx - hw - 1)); x <= min(w - 1, (int)(cx + hw + 1)); x++) {
+            const float dx = fabsf(x - cx) - (hw - r), dy = fabsf(y - cy) - (hh - r);
+            const float d = sqrtf(max(dx, 0.0f) * max(dx, 0.0f) + max(dy, 0.0f) * max(dy, 0.0f)) + min(max(dx, dy), 0.0f) - r;
+            blend(&buf[y * w + x], c, constrain(0.5f - d, 0.0f, 1.0f) * alpha);
+        }
+}

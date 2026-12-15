@@ -36,8 +36,13 @@ static Act actFrom(const char* s) {
     return IDLE;
 }
 
+enum Who { CHAMY, MIMO, BIT, LUNA, WHO_COUNT };
+static const char* const WHO_NAME[] = {"Chamy", "Mimo", "Bit", "Luna"};
+static const char* const WHO_KIND[] = {"una llama", "un gato", "un robot", "una astronauta"};
+
 struct Look {
     Act  act = IDLE;
+    Who  who = CHAMY;
     RGB  body = CORAL;
     bool cold = false;
     int  ctx = -1;        // context used, %
@@ -82,6 +87,127 @@ static void mini(LGFX_Sprite& g, float x, float y, RGB body) {
     disc(g, x + 5, y - 1, 2.3f, BLACK);
 }
 
+
+struct Ctx { LGFX_Sprite* g; float t, cx, cy, k, breathe; Act act; RGB body; bool cold, busy, full, veryFull; };
+struct Pose {
+    float ey = 0, ex = 0, my = 0, top = 0, topx = 0;
+    bool  blush = false;
+    float cheekX = 0, cheekY = 0;
+    RGB   ink = BLACK, glint = WHITE, mouthBg = BLACK;
+};
+
+static void drawChamy(Ctx& c, Pose& p) {
+    LGFX_Sprite& g = *c.g; const float k = c.k, cx = c.cx, cy = c.cy;
+    const float rx = (34 - c.breathe) * k, ry = (29 + c.breathe) * k;
+    const float sway = c.cold ? 0 : sinf(c.t * (c.busy ? 9 : 2.2f)) * 5 * k;
+    const float tall = (c.busy ? 24 : c.act == SLEEP ? 13 : 19) * k;
+    tri(g, cx - 12 * k, cy - ry + 6 * k, cx + 13 * k, cy - ry + 6 * k, cx + sway, cy - ry - tall, c.body);
+    if (!c.cold)
+        tri(g, cx - 5 * k, cy - ry + 5 * k, cx + 7 * k, cy - ry + 5 * k, cx + sway * 0.6f, cy - ry - tall / 2,
+            mix(c.body, AMBER, 0.7f));
+    ellipse(g, cx - 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(c.body, BLACK, 0.12f));
+    ellipse(g, cx + 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(c.body, BLACK, 0.12f));
+    ellipse(g, cx, cy, rx, ry, c.body);
+    ellipse(g, cx, cy - 4 * k, rx * 0.86f, ry * 0.8f, mix(c.body, WHITE, 0.08f), 0.7f);
+    ellipse(g, cx - 17 * k, cy - 14 * k, 7 * k, 4 * k, mix(c.body, WHITE, 0.5f), 0.85f);
+    p.ey = cy - 2 * k; p.ex = 12 * k; p.my = cy + 11 * k;
+    p.top = cy - ry - tall; p.topx = cx + sway;
+    p.blush = true; p.cheekX = 22 * k; p.cheekY = cy + 9 * k;
+    p.ink = mix(c.body, BLACK, 0.78f); p.glint = WHITE; p.mouthBg = c.body;
+}
+
+static void drawMimo(Ctx& c, Pose& p) {
+    LGFX_Sprite& g = *c.g; const float k = c.k, cx = c.cx, cy = c.cy, t = c.t;
+    const float rx = (33 - c.breathe) * k, ry = (28 + c.breathe) * k;
+    const RGB fur = c.body, dark = mix(fur, BLACK, 0.8f), pink = {255, 150, 175};
+    const float wag = c.cold ? 0 : sinf(t * (c.busy ? 6 : 2.4f));
+    for (int i = 0; i <= 10; i++) {   // tail
+        const float s = i / 10.0f;
+        disc(g, cx + rx * 0.7f + sinf(s * 2.4f) * 24 * k + wag * s * 6 * k, cy + ry * 0.6f - s * 36 * k, (5.2f - s * 1.2f) * k,
+             i == 10 ? mix(fur, WHITE, 0.55f) : mix(fur, BLACK, 0.08f));
+    }
+    const float tw = fmodf(t, 5.0f) < 0.35f ? sinf(t * 45) * 2.5f * k : 0;
+    for (int side = -1; side <= 1; side += 2) {   // ears
+        const float tipx = cx + side * 28 * k + (side > 0 ? tw : 0), tipy = cy - ry - 13 * k;
+        tri(g, cx + side * 8 * k, cy - ry + 3 * k, cx + side * 33 * k, cy - ry + 14 * k, tipx, tipy, fur);
+        tri(g, cx + side * 14 * k, cy - ry + 4 * k, cx + side * 28 * k, cy - ry + 11 * k, cx + side * 26 * k + tw * 0.6f * (side > 0),
+            cy - ry - 7 * k, pink, 0.8f);
+    }
+    ellipse(g, cx - 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(fur, BLACK, 0.12f));
+    ellipse(g, cx + 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(fur, BLACK, 0.12f));
+    ellipse(g, cx, cy, rx, ry, fur);
+    ellipse(g, cx, cy - 4 * k, rx * 0.86f, ry * 0.8f, mix(fur, WHITE, 0.08f), 0.7f);
+    for (int i = -1; i <= 1; i++)   // forehead stripes
+        stroke(g, cx + i * 6 * k, cy - ry + 3 * k, cx + i * 6 * k, cy - ry + (i ? 9 : 13) * k, 2.4f * k, dark, 0.55f);
+    ellipse(g, cx, cy + 9 * k, 13 * k, 8.5f * k, mix(fur, WHITE, 0.6f), 0.9f);   // muzzle
+    tri(g, cx - 3 * k, cy + 4 * k, cx + 3 * k, cy + 4 * k, cx, cy + 7.5f * k, pink);
+    for (int side = -1; side <= 1; side += 2)   // whiskers
+        for (int j = -1; j <= 1; j++)
+            stroke(g, cx + side * 14 * k, cy + (9 + j * 2) * k, cx + side * 37 * k, cy + (5 + j * 6) * k + wag * k, 1.3f * k,
+                   mix(fur, WHITE, 0.8f), 0.85f);
+    ellipse(g, cx - 17 * k, cy - 14 * k, 7 * k, 4 * k, mix(fur, WHITE, 0.5f), 0.7f);
+    p.ey = cy - 4 * k; p.ex = 13 * k; p.my = cy + 11.5f * k;
+    p.top = cy - ry - 4 * k; p.topx = cx;
+    p.ink = dark; p.glint = WHITE; p.mouthBg = mix(fur, WHITE, 0.6f);
+}
+
+static void drawBit(Ctx& c, Pose& p) {
+    LGFX_Sprite& g = *c.g; const float k = c.k, cx = c.cx, cy = c.cy, t = c.t;
+    const float hw = 32 * k, hh = (27 - c.breathe * 0.4f) * k;
+    const RGB glass = {12, 14, 24}, metal = mix(METAL, c.body, 0.25f);
+    const float ax = cx + (c.cold ? 0 : sinf(t * (c.busy ? 9 : 2)) * 4 * k), ay = cy - hh - 16 * k;
+    RGB lamp = GREEN;
+    if (c.act == SLEEP)                   lamp = {60, 64, 84};
+    else if (c.veryFull || c.act == OOPS) lamp = sinf(t * 12) > 0 ? RED : mix(RED, BLACK, 0.7f);
+    else if (c.full)                      lamp = YELLOW;
+    else if (c.act == WAIT)               lamp = mix(AMBER, BLACK, 0.5f * (1 - fabsf(sinf(t * 5))));
+    else if (c.busy)                      lamp = sinf(t * 10) > 0 ? ICE : BLUE;
+    stroke(g, cx, cy - hh + 2 * k, ax, ay, 2.6f * k, metal);
+    disc(g, ax, ay, 5.5f * k, lamp);
+    disc(g, ax - 1.5f * k, ay - 1.5f * k, 1.8f * k, WHITE, 0.6f);
+    rrect(g, cx - hw - 3 * k, cy - 2 * k, 5 * k, 10 * k, 2.5f * k, metal);
+    rrect(g, cx + hw + 3 * k, cy - 2 * k, 5 * k, 10 * k, 2.5f * k, metal);
+    rrect(g, cx - 14 * k, cy + hh + 2 * k, 10 * k, 4.5f * k, 2.5f * k, metal);
+    rrect(g, cx + 14 * k, cy + hh + 2 * k, 10 * k, 4.5f * k, 2.5f * k, metal);
+    rrect(g, cx, cy, hw, hh, 11 * k, c.body);
+    rrect(g, cx, cy - 4 * k, hw * 0.88f, hh * 0.78f, 9 * k, mix(c.body, WHITE, 0.08f), 0.7f);
+    ellipse(g, cx - 22 * k, cy - hh + 7 * k, 7 * k, 2.6f * k, mix(c.body, WHITE, 0.55f), 0.85f);
+    rrect(g, cx, cy - 4 * k, 25 * k, 13 * k, 6.5f * k, glass);
+    rrect(g, cx, cy + 16 * k, 14 * k, 5.5f * k, 3 * k, glass);
+    for (int i = -2; i <= 2; i++) stroke(g, cx + i * 8 * k, cy + 25 * k, cx + i * 8 * k, cy + 27 * k, 1.4f * k, mix(c.body, BLACK, 0.4f));
+    p.ey = cy - 4 * k; p.ex = 12 * k; p.my = cy + 15.8f * k;
+    p.top = ay - 6 * k; p.topx = ax;
+    RGB led = {110, 255, 200};
+    if (c.act == OOPS) led = RED; else if (c.act == WAIT) led = AMBER; else if (c.full) led = YELLOW;
+    else if (c.cold) led = ICE;
+    p.ink = led; p.glint = mix(led, WHITE, 0.75f); p.mouthBg = glass;
+}
+
+static void drawLuna(Ctx& c, Pose& p) {
+    LGFX_Sprite& g = *c.g; const float k = c.k, cx = c.cx, cy = c.cy, t = c.t;
+    const float rx = (33 - c.breathe) * k, ry = (30 + c.breathe) * k;
+    const RGB suit = mix(c.body, WHITE, 0.42f), visor = {16, 18, 36};
+    rrect(g, cx, cy + 8 * k, 38 * k, 21 * k, 7 * k, mix(c.body, BLACK, 0.4f));   // backpack
+    ellipse(g, cx - 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(suit, BLACK, 0.2f));
+    ellipse(g, cx + 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(suit, BLACK, 0.2f));
+    ellipse(g, cx, cy + ry - 3 * k, 25 * k, 11 * k, mix(suit, BLACK, 0.08f));
+    stroke(g, cx + 14 * k, cy - ry + 3 * k, cx + 20 * k, cy - ry - 9 * k, 2.2f * k, METAL);
+    disc(g, cx + 20 * k, cy - ry - 10 * k, 3.4f * k, c.busy && sinf(t * 10) > 0 ? ICE : RED);
+    ellipse(g, cx, cy, rx, ry, suit);
+    ellipse(g, cx, cy - 4 * k, rx * 0.88f, ry * 0.82f, mix(suit, WHITE, 0.12f), 0.7f);
+    disc(g, cx - rx + 1 * k, cy + 3 * k, 5 * k, c.body);
+    disc(g, cx + rx - 1 * k, cy + 3 * k, 5 * k, c.body);
+    ellipse(g, cx, cy - k, 26 * k, 20.5f * k, visor);
+    ellipse(g, cx - 2 * k, cy - 4 * k, 22 * k, 15 * k, {30, 36, 74}, 0.8f);
+    ellipse(g, cx - 14 * k, cy - 11 * k, 7 * k, 3 * k, WHITE, 0.38f);
+    ellipse(g, cx - 6 * k, cy - 14.5f * k, 3 * k, 1.2f * k, WHITE, 0.3f);
+    p.ey = cy - 3 * k; p.ex = 11 * k; p.my = cy + 9 * k;
+    p.top = cy - ry - 14 * k; p.topx = cx + 20 * k;
+    RGB ink = {235, 245, 255};
+    if (c.full) ink = YELLOW; else if (c.cold) ink = ICE;
+    p.ink = ink; p.glint = visor; p.mouthBg = visor;
+}
+
 // Draws into a sprite of about 228x224.
 static void mascot(LGFX_Sprite& g, const Look& look) {
     const float t = millis() / 1000.0f;
@@ -90,7 +216,6 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
     RGB body = look.body;
     if (full) body = veryFull ? mix(YELLOW, {255, 120, 40}, (sinf(t * 7) + 1) / 2) : YELLOW;
     const bool cold = look.cold && !full;
-    const RGB dark = mix(body, BLACK, 0.78f);
 
     g.fillSprite(c565(BACK));
     const float cx0 = g.width() / 2, cy0 = 138, k = 2.0f;
@@ -99,7 +224,7 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
     if (look.party || act == DONE) bounce = fabsf(sinf(t * 6)) * 12;
     else if (act == WAIT)          bounce = max(0.0f, sinf(t * 4)) * 9;
     else if (act == TOOL || act == RUN || act == AGENTS) bounce = fabsf(sinf(t * 5.2f)) * 4;
-    else if (act == IDLE)          bounce = (sinf(t * 1.6f) + 1) * 1.5f;
+    else if (act == IDLE)          bounce = (sinf(t * 1.6f) + 1) * (look.who == LUNA ? 3.5f : 1.5f);
     if (look.poked) bounce += fabsf(sinf(t * 9)) * 9;
     const float breathe = sinf(t * (act == SLEEP ? 1.4f : 2.4f)) * (act == SLEEP ? 2.5f : 1.0f);
 
@@ -116,20 +241,17 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
     };
     if (act == AGENTS) agent(false);
 
-    // flame tuft
     const bool busy = act == CODE || act == RUN || act == TOOL || act == THINK;
-    const float sway = cold ? 0 : sinf(t * (busy ? 9 : 2.2f)) * 5 * k;
-    const float tall = (busy ? 24 : act == SLEEP ? 13 : 19) * k;
-    tri(g, cx - 12 * k, cy - ry + 6 * k, cx + 13 * k, cy - ry + 6 * k, cx + sway, cy - ry - tall, body);
-    if (!cold)
-        tri(g, cx - 5 * k, cy - ry + 5 * k, cx + 7 * k, cy - ry + 5 * k, cx + sway * 0.6f, cy - ry - tall / 2,
-            mix(body, AMBER, 0.7f));
-
-    ellipse(g, cx - 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(body, BLACK, 0.12f));
-    ellipse(g, cx + 15 * k, cy + ry - 2 * k, 9 * k, 5 * k, mix(body, BLACK, 0.12f));
-    ellipse(g, cx, cy, rx, ry, body);
-    ellipse(g, cx, cy - 4 * k, rx * 0.86f, ry * 0.8f, mix(body, WHITE, 0.08f), 0.7f);   // volume
-    ellipse(g, cx - 17 * k, cy - 14 * k, 7 * k, 4 * k, mix(body, WHITE, 0.5f), 0.85f);  // shine
+    Ctx c{&g, t, cx, cy, k, breathe, act, body, cold, busy, full, veryFull};
+    Pose p;
+    switch (look.who) {
+        case MIMO: drawMimo(c, p); break;
+        case BIT:  drawBit(c, p);  break;
+        case LUNA: drawLuna(c, p); break;
+        default:   drawChamy(c, p);
+    }
+    const RGB dark = p.ink;
+    const float ey = p.ey;
 
     // ── eyes ──
     const bool blink = fmodf(t, 3.4f) < 0.13f;
@@ -138,9 +260,8 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
     else if (act == CODE)  { lookX = sinf(t * 3) * 1.2f; lookY = 2.2f; }
     else if (act == READ)  { lookX = (fmodf(t, 1.6f) / 1.6f - 0.5f) * 5; lookY = 1.8f; }
     else if (act == IDLE && fmodf(t, 9) > 7) lookX = sinf(t * 2) * 3;
-    const float ey = cy - 2 * k;
     for (int side = -1; side <= 1; side += 2) {
-        const float ex = cx + side * 12 * k;
+        const float ex = cx + side * p.ex;
         if (look.party || act == DONE || look.poked) {
             stroke(g, ex - 5 * k, ey + 2 * k, ex, ey - 4 * k, 3 * k, dark);
             stroke(g, ex, ey - 4 * k, ex + 5 * k, ey + 2 * k, 3 * k, dark);
@@ -152,14 +273,14 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
         } else {
             const float r = (act == WAIT || cold ? 6.3f : 5.5f) * k;
             disc(g, ex + lookX * k, ey + lookY * k, r, dark);
-            disc(g, ex + lookX * k + 2 * k, ey + lookY * k - 2 * k, 1.7f * k, WHITE);
-            disc(g, ex + lookX * k - 2 * k, ey + lookY * k + 2 * k, 0.8f * k, WHITE, 0.8f);
+            disc(g, ex + lookX * k + 2 * k, ey + lookY * k - 2 * k, 1.7f * k, p.glint);
+            disc(g, ex + lookX * k - 2 * k, ey + lookY * k + 2 * k, 0.8f * k, p.glint, 0.8f);
         }
-        ellipse(g, cx + side * 22 * k, cy + 9 * k, 5 * k, 3 * k, mix(body, cold ? BLUE : RED, 0.5f), 0.8f);
+        if (p.blush) ellipse(g, cx + side * p.cheekX, p.cheekY, 5 * k, 3 * k, mix(body, cold ? BLUE : RED, 0.5f), 0.8f);
     }
 
     // ── mouth ──
-    const float my = cy + 11 * k;
+    const float my = p.my;
     if (cold) {
         for (int i = -8; i < 8; i += 4) {
             stroke(g, cx + i * k, my + 2 * k, cx + (i + 2) * k, my - k, 1.3f * k, dark);
@@ -171,7 +292,7 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
     else if (act == THINK) stroke(g, cx - 2 * k, my + k, cx + 6 * k, my, 2 * k, dark);
     else if (look.party || act == DONE) {
         ellipse(g, cx, my, 7 * k, 6 * k, dark);
-        ellipse(g, cx, my - 5 * k, 9 * k, 5 * k, body);
+        ellipse(g, cx, my - 5 * k, 9 * k, 5 * k, p.mouthBg);
     } else if (look.stressed || full || act == OOPS) stroke(g, cx - 6 * k, my + 2 * k, cx + 6 * k, my, 2 * k, dark);
     else {
         stroke(g, cx - 6 * k, my - k, cx - 2 * k, my + 2.5f * k, 2 * k, dark);
@@ -206,7 +327,7 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
         gear(g, 206, 72, 10, -t * 4, METAL);
     } else if (act == READ) {
         for (int side = -1; side <= 1; side += 2) {
-            const float ex = cx + side * 12 * k;
+            const float ex = cx + side * p.ex;
             for (int i = 0; i < 20; i++) {
                 const float a = i * 0.314f, b = a + 0.314f;
                 stroke(g, ex + cosf(a) * 18, ey + sinf(a) * 18, ex + cosf(b) * 18, ey + sinf(b) * 18, 3, PAPER);
@@ -262,7 +383,7 @@ static void mascot(LGFX_Sprite& g, const Look& look) {
         const int puffs = veryFull ? 9 : 5;
         for (int i = 0; i < puffs; i++) {
             const float f = fmodf(t * (veryFull ? 0.8f : 0.5f) + (float)i / puffs, 1.0f);
-            disc(g, cx + sway + sinf(f * 6 + i) * 14 + (i % 3 - 1) * 10, cy - ry - tall + 8 - f * 46, 6 + f * 13,
+            disc(g, p.topx + sinf(f * 6 + i) * 14 + (i % 3 - 1) * 10, p.top + 8 - f * 46, 6 + f * 13,
                  veryFull ? mix(SMOKE, BLACK, 0.35f) : SMOKE, 0.75f * (1 - f));
         }
     }

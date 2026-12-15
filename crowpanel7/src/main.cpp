@@ -42,7 +42,7 @@ static int32_t since() { return pc.seen ? (millis() - pc.rxMs) / 1000 : 0; }
 static int32_t left(int32_t v) { return v < 0 ? v : max<int32_t>(0, v - since()); }
 
 #ifdef CHISPA_SHOT
-static int wantPage = -1;
+static int wantPage = -1, wantWho = -1;
 #endif
 
 static void parse(const String& line) {
@@ -64,6 +64,7 @@ static void parse(const String& line) {
     if (deserializeJson(d, line)) return;
 #ifdef CHISPA_SHOT
     if (d["page"].is<int>()) { wantPage = d["page"]; return; }
+    if (d["who"].is<int>()) { wantWho = d["who"]; return; }
 #endif
     if (d["hw"].is<JsonArray>()) {
         for (int i = 0; i < SLOTS; i++) {
@@ -205,7 +206,8 @@ static bool sound = true;
 static int  brightness = 0;
 static const uint8_t LEVELS[] = {0, 80, 160, 225};
 
-static uint32_t pokeUntil = 0, demoSince = 0;   // demo: hold a finger on Chamy
+static Who who = CHAMY;
+static uint32_t pokeUntil = 0, demoSince = 0, nameUntil = 0;   // demo: hold a finger on Chamy
 static bool demo = false;
 
 static Act currentAct() {
@@ -216,6 +218,7 @@ static Act currentAct() {
 
 static Look currentLook() {
     Look look;
+    look.who = who;
     const bool have = linked() && pc.cacheLeft >= 0;
     const int cl = have ? (int)left(pc.cacheLeft) : -1;
     look.act = currentAct();
@@ -298,8 +301,9 @@ static void drawSide() {
     const Session* f = focused();
     if (f && f->secs >= 60 && linked()) detail = tookText(f->secs) + (detail.length() ? " · " + detail : String());
     if (look.party && !demo) { title = "¡Logro!"; detail = pc.achievement; }
+    if ((int32_t)(nameUntil - millis()) > 0) { title = WHO_NAME[who]; detail = String("Hoy te acompaña ") + WHO_KIND[who]; }
     if (demo) {
-        detail = "demostración · toca para salir";
+        detail = String(WHO_NAME[who]) + " · toca para salir";
         if (look.cold) title = "Caché fría";
         else if (look.ctx >= 92) title = "Contexto al límite";
         else if (look.ctx >= 80) title = "Contexto casi lleno";
@@ -548,6 +552,7 @@ static void drawAlert(const Session& s, bool whole) {
         for (int i = 0; i < 6; i++) lcd.drawRect(i, i, 800 - 2 * i, 480 - 2 * i, AMBERC);
     }
     Look look;
+    look.who = who;
     look.act = WAIT;
     look.body = cacheColor(left(s.cacheLeft), s.ttl);
     mascot(side, look);
@@ -584,6 +589,7 @@ void setup() {
     loadFonts();
     prefs.begin("chispa");
     sound = prefs.getBool("sound", true);
+    who = (Who)(prefs.getInt("who", 0) % WHO_COUNT);
     brightness = prefs.getInt("bright", 0) % 4;
     stc(LEVELS[brightness]);
     sprite(header, 800, 48);
@@ -602,6 +608,7 @@ void loop() {
     const uint32_t now = millis();
     readPc();
 #ifdef CHISPA_SHOT
+    if (wantWho >= 0) { who = (Who)wantWho; wantWho = -1; }
     if (wantPage >= 0) { page = (Page)wantPage; wantPage = -1; redraw(); }
 #endif
     if (linked()) lastLink = now;
@@ -651,6 +658,10 @@ void loop() {
             alerting = false;
             lcd.fillScreen(BG);
             redraw();
+        } else if (page == PANEL_PAGE && x < 228 && y >= 278 && y < 420) {   // caption: next character
+            who = (Who)((who + 1) % WHO_COUNT);
+            prefs.putInt("who", who);
+            nameUntil = now + 2500; pokeUntil = now + 1500; sigState = "";
         } else if (page == PANEL_PAGE && x < 228 && y >= 52 && y < 278) {
             if (demo) { demo = false; sigState = ""; }
             else { onChamy = true; downAt = now; pokeUntil = now + 2500; }
