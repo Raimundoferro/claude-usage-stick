@@ -16,7 +16,7 @@ Para la **LilyGo T-Display S3 de 1,9" con pantalla LCD**:
 
 Una segunda versión para la **Elecrow CrowPanel Advance 7" (800×480)**, que solo muestra lo que le envía el PC por USB (sin WiFi, token ni PIN):
 
-- **Cuatro mascotas** animadas que se cambian tocando la pantalla: Chamy (llama), Mimo (gato), Bit (robot) y Luna (astronauta). Piensan, programan, ejecutan, leen, buscan, responden, celebran logros y echan humo cuando el contexto se llena.
+- **Chamy**, una mascota con 19 animaciones: piensa, programa, ejecuta, lee, busca, responde, celebra logros, se enfría con la caché y se agobia cuando el contexto se llena. Su color cambia con la caché.
 - **Todas las sesiones abiertas**, con rama de git, tu petición o tarea en curso, duración, contexto y caché.
 - **Límites de 5 horas y semana** con marca de ritmo, previsión de cuándo se agotan, historial de 7 días y reloj.
 - **Aviso a pantalla completa** cuando una sesión espera tu respuesta.

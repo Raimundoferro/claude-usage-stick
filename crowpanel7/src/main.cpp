@@ -3,6 +3,7 @@
 #include <time.h>
 #include "hw.h"
 #include "mascot.h"
+#include "anim.h"
 
 static Panel lcd;
 static Preferences prefs;
@@ -56,14 +57,14 @@ static void udfPoll() {
     if (raw.outfifo_udf_l1) { udfSeen++; GDMA.channel[gdmaCh].out.int_clr.outfifo_udf_l1 = 1; }
     if (raw.outfifo_udf_l3) { udfL3++;   GDMA.channel[gdmaCh].out.int_clr.outfifo_udf_l3 = 1; }
 }
-static int stripRows = 8, stripGap = 400, animMs = 90;
+static int stripRows = 8, stripGap = 400, animMs = 40;
 #else
 static inline void udfPoll() {}
-static const int stripRows = 8, stripGap = 400, animMs = 90;
+static const int stripRows = 8, stripGap = 400, animMs = 40;
 #endif
 
 #ifdef CHISPA_SHOT
-static int wantPage = -1, wantWho = -1;
+static int wantPage = -1, forceAnim = -1;
 #endif
 
 static void parse(const String& line) {
@@ -103,7 +104,7 @@ static void parse(const String& line) {
     if (deserializeJson(d, line)) return;
 #ifdef CHISPA_SHOT
     if (d["page"].is<int>()) { wantPage = d["page"]; return; }
-    if (d["who"].is<int>()) { wantWho = d["who"]; return; }
+    if (d["anim"].is<int>()) { forceAnim = d["anim"]; return; }
 #endif
     if (d["hw"].is<JsonArray>()) {
         for (int i = 0; i < SLOTS; i++) {
@@ -303,39 +304,36 @@ static bool sound = true;
 static int  brightness = 0;
 static const uint8_t LEVELS[] = {0, 80, 160, 225};
 
-static Who who = CHAMY;
-static uint32_t pokeUntil = 0, demoSince = 0, nameUntil = 0;   // demo: hold a finger on Chamy
+static uint32_t pokeUntil = 0, demoSince = 0;   // demo: hold a finger on Chamy
 static bool demo = false;
 
 static Act currentAct() {
-    if (demo) return (Act)(((millis() - demoSince) / 3500) % ACT_COUNT);
     if (!linked() || !pc.total) return SLEEP;
     return pc.act;
 }
 
 static Look currentLook() {
     Look look;
-    look.who = who;
-    const bool have = linked() && pc.cacheLeft >= 0;
-    const int cl = have ? (int)left(pc.cacheLeft) : -1;
     look.act = currentAct();
-    look.body = cacheColor(cl, pc.ttl);
-    look.cold = cl == 0;
     look.ctx = linked() ? pc.ctx : -1;
-    look.stressed = max(pc.h5, pc.d7) >= 85;
+    look.cold = linked() && pc.cacheLeft >= 0 && left(pc.cacheLeft) == 0;
+    look.stressed = linked() && max(pc.h5, pc.d7) >= 85;
     look.party = linked() && pc.achievement.length();
     look.poked = (int32_t)(pokeUntil - millis()) > 0;
-    if (demo) {   // after the actions, show the moods
-        const int step = ((millis() - demoSince) / 3500) % (ACT_COUNT + 4);
-        look.body = CORAL; look.cold = false; look.ctx = 30; look.stressed = false; look.party = false;
-        if (step >= ACT_COUNT) look.act = IDLE;
-        else look.act = (Act)step;
-        if (step == ACT_COUNT)     { look.cold = true; look.body = ICE; }
-        if (step == ACT_COUNT + 1) look.ctx = 85;
-        if (step == ACT_COUNT + 2) look.ctx = 96;
-        if (step == ACT_COUNT + 3) look.party = true;
-    }
     return look;
+}
+
+// The animation on screen: the demo steps through all of them.
+static Act currentAnim() {
+#ifdef CHISPA_SHOT
+    if (forceAnim >= 0) return (Act)(forceAnim % ACT_COUNT);
+#endif
+    if (demo) return (Act)(((millis() - demoSince) / 3000) % ACT_COUNT);
+    return pickAnim(currentLook());
+}
+
+static float currentTint() {
+    return linked() && pc.cacheLeft >= 0 ? tintDegrees(left(pc.cacheLeft), pc.ttl) : 0;
 }
 
 static String sigHeader, sigState, sigBody, sigFull;
@@ -375,8 +373,7 @@ static void drawHeader() {
 }
 
 static void drawMascot(int x, int y) {
-    mascot(side, currentLook());
-    blitDiff(side, x, y);
+    if (animFrame(side, currentAnim(), demo ? 0 : currentTint())) blitDiff(side, x, y);
 }
 
 static String tookText(int secs) {
@@ -393,19 +390,13 @@ static const Session* focused() {
 static void drawSide() {
     drawMascot(0, 52);
     const Look look = currentLook();
+    const Act shown = currentAnim();
     const int cl = linked() && pc.cacheLeft >= 0 ? (int)left(pc.cacheLeft) : -1;
-    String title = ACT_NAME[look.act], detail = look.act == SLEEP ? String() : pc.target.length() ? pc.target : pc.project;
+    String title = ACT_NAME[shown], detail = shown == SLEEP ? String() : pc.target.length() ? pc.target : pc.project;
     const Session* f = focused();
     if (f && f->secs >= 60 && linked()) detail = tookText(f->secs) + (detail.length() ? " · " + detail : String());
-    if (look.party && !demo) { title = "¡Logro!"; detail = pc.achievement; }
-    if ((int32_t)(nameUntil - millis()) > 0) { title = WHO_NAME[who]; detail = String("Hoy te acompaña ") + WHO_KIND[who]; }
-    if (demo) {
-        detail = String(WHO_NAME[who]) + " · toca para salir";
-        if (look.cold) title = "Caché fría";
-        else if (look.ctx >= 92) title = "Contexto al límite";
-        else if (look.ctx >= 80) title = "Contexto casi lleno";
-        else if (look.party) title = "¡Logro!";
-    }
+    if (shown == PARTY && !demo) detail = pc.achievement;
+    if (demo) detail = "demostración · toca para salir";
     const String cache = cl < 0 ? String() : cl == 0 ? String("Caché fría") : "Caché caliente · " + cacheText(cl);
     if (!changed(sigState, title + detail + cache + pc.ctx)) return;
     body.fillSprite(BG);   // borrowed as a scratch buffer for the captions
@@ -648,12 +639,8 @@ static void drawAlert(const Session& s, bool whole) {
         blit(full, 330, 100);
         for (int i = 0; i < 6; i++) lcd.drawRect(i, i, 800 - 2 * i, 480 - 2 * i, AMBERC);
     }
-    Look look;
-    look.who = who;
-    look.act = WAIT;
-    look.body = cacheColor(left(s.cacheLeft), s.ttl);
-    mascot(side, look);
-    blit(side, 60, 120);
+    if (whole) { prevValid = false; animForce = true; }
+    if (animFrame(side, WAIT, 0) || whole) blit(side, 60, 120);
 }
 
 static void beep() {
@@ -664,6 +651,7 @@ static void beep() {
 static void redraw() {
     sigHeader = sigState = sigBody = sigFull = "";
     prevValid = false;
+    animForce = true;
     drawHeader();
     drawTabs();
     if (page == PANEL_PAGE) { drawSide(); drawPanel(); }
@@ -687,7 +675,7 @@ void setup() {
     loadFonts();
     prefs.begin("chispa");
     sound = prefs.getBool("sound", true);
-    who = (Who)(prefs.getInt("who", 0) % WHO_COUNT);
+    animBegin();
     brightness = prefs.getInt("bright", 0) % 4;
     stc(LEVELS[brightness]);
     sprite(header, 800, 48);
@@ -707,7 +695,6 @@ void loop() {
     readPc();
     udfPoll();
 #ifdef CHISPA_SHOT
-    if (wantWho >= 0) { who = (Who)wantWho; wantWho = -1; }
     if (wantPage >= 0) { page = (Page)wantPage; wantPage = -1; redraw(); }
 #endif
     if (linked()) lastLink = now;
@@ -757,10 +744,6 @@ void loop() {
             alerting = false;
             lcd.fillScreen(BG);
             redraw();
-        } else if (page == PANEL_PAGE && x < 228 && y >= 278 && y < 420) {   // caption: next character
-            who = (Who)((who + 1) % WHO_COUNT);
-            prefs.putInt("who", who);
-            nameUntil = now + 2500; pokeUntil = now + 1500; sigState = "";
         } else if (page == PANEL_PAGE && x < 228 && y >= 52 && y < 278) {
             if (demo) { demo = false; sigState = ""; }
             else { onChamy = true; downAt = now; pokeUntil = now + 2500; }
