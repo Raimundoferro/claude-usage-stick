@@ -25,7 +25,7 @@ public:
           const int pins[16] = {21, 47, 48, 45, 38,  9, 10, 11, 12, 13, 14,  7, 17, 18, 3, 46};
           for (int i = 0; i < 16; i++) c.pin_data[i] = pins[i];
           c.pin_henable = 42; c.pin_vsync = 41; c.pin_hsync = 40; c.pin_pclk = 39;
-          c.freq_write = 14000000;   // higher starves on PSRAM and the image shakes
+          c.freq_write = 12000000;   // 240 MHz / 20: an exact divider, so the clock has no jitter
           c.hsync_polarity = 0; c.hsync_front_porch = 8; c.hsync_pulse_width = 4; c.hsync_back_porch = 8;
           c.vsync_polarity = 0; c.vsync_front_porch = 8; c.vsync_pulse_width = 4; c.vsync_back_porch = 8;
           c.pclk_idle_high = 1;

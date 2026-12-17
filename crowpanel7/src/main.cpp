@@ -42,11 +42,50 @@ static int32_t since() { return pc.seen ? (millis() - pc.rxMs) / 1000 : 0; }
 static int32_t left(int32_t v) { return v < 0 ? v : max<int32_t>(0, v - since()); }
 
 #ifdef CHISPA_SHOT
+#include <soc/gdma_struct.h>
+#include <soc/gdma_channel.h>
+static uint32_t udfSeen = 0, udfL3 = 0, udfSince = 0;
+static int gdmaCh = -1;
+static void udfPoll() {
+    if (gdmaCh < 0) {
+        for (int c = 0; c < 5 && gdmaCh < 0; c++)
+            if (GDMA.channel[c].out.peri_sel.sel == SOC_GDMA_TRIG_PERIPH_LCD0) gdmaCh = c;
+        if (gdmaCh < 0) return;
+    }
+    auto& raw = GDMA.channel[gdmaCh].out.int_raw;
+    if (raw.outfifo_udf_l1) { udfSeen++; GDMA.channel[gdmaCh].out.int_clr.outfifo_udf_l1 = 1; }
+    if (raw.outfifo_udf_l3) { udfL3++;   GDMA.channel[gdmaCh].out.int_clr.outfifo_udf_l3 = 1; }
+}
+static int stripRows = 8, stripGap = 400, animMs = 90;
+#else
+static inline void udfPoll() {}
+static const int stripRows = 8, stripGap = 400, animMs = 90;
+#endif
+
+#ifdef CHISPA_SHOT
 static int wantPage = -1, wantWho = -1;
 #endif
 
 static void parse(const String& line) {
 #ifdef CHISPA_SHOT
+    if (line.startsWith("udf")) {   // report and restart the underrun counter
+        Serial.printf("\nUDF l1=%u l3=%u in %u ms rows=%d gap=%d\n", udfSeen, udfL3, (unsigned)(millis() - udfSince), stripRows, stripGap);
+        udfSeen = udfL3 = 0; udfSince = millis();
+        return;
+    }
+    if (line.startsWith("hog")) {   // positive control: saturate PSRAM for 3 s
+        static uint8_t* a = (uint8_t*)ps_malloc(200000); static uint8_t* b = (uint8_t*)ps_malloc(200000);
+        const uint32_t t0 = millis(); int n = 0;
+        while (millis() - t0 < 3000) { memcpy(a, b, 200000); n++; if ((n & 3) == 0) udfPoll(); }
+        udfPoll();
+        return;
+    }
+    if (line.startsWith("cfg")) {   // cfg rows gap_us anim_ms beeps
+        int beeps = 0;
+        sscanf(line.c_str() + 3, "%d %d %d %d", &stripRows, &stripGap, &animMs, &beeps);
+        for (int i = 0; i < beeps; i++) { stc(246); delay(120); stc(247); delay(200); }
+        return;
+    }
     if (line.startsWith("shot")) {
         static uint16_t row[800], out[800];
         int rx = 0, ry = 0, rw = 800, rh = 480, step = 2;
@@ -118,6 +157,64 @@ static void readPc() {
 }
 
 // ── Drawing helpers ─────────────────────────────────────
+// ── Pushing to the panel ──
+// The frame buffer lives in PSRAM and the panel reads it by DMA over the same
+// bus the CPU writes through. One long burst of writes starves that DMA and the
+// image jumps, so sprites go out in thin strips with a short pause between them.
+
+static void blitClipped(LGFX_Sprite& s, int x, int y, int rows) {
+    const int w = s.width();
+    for (int r = 0; r < rows; r += max(1, stripRows)) {
+        lcd.setClipRect(x, y + r, w, min(max(1, stripRows), rows - r));
+        s.pushSprite(x, y);
+        if (stripGap) delayMicroseconds(stripGap);
+        udfPoll();
+    }
+    lcd.clearClipRect();
+}
+
+static void blit(LGFX_Sprite& s, int x, int y) {
+    if (stripRows <= 0) { s.pushSprite(x, y); udfPoll(); return; }
+    const int w = s.width(), h = s.height();
+    for (int r = 0; r < h; r += stripRows) {
+        lcd.setClipRect(x, y + r, w, min(stripRows, h - r));
+        s.pushSprite(x, y);
+        if (stripGap) delayMicroseconds(stripGap);
+        udfPoll();
+    }
+    lcd.clearClipRect();
+}
+
+// Animated sprite: send only the pixels that changed since the last frame.
+// Most of Chamy's body does not move, so a frame costs a fraction of a full push.
+static uint16_t* prevFrame = nullptr;
+static bool prevValid = false;
+static int prevX = -1, prevY = -1;
+
+static void blitDiff(LGFX_Sprite& s, int x, int y) {
+    const int w = s.width(), h = s.height();
+    uint16_t* cur = (uint16_t*)s.getBuffer();
+    if (!prevFrame) prevFrame = (uint16_t*)heap_caps_malloc(w * h * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!prevFrame || !prevValid || x != prevX || y != prevY) {
+        blit(s, x, y);
+        if (prevFrame) { memcpy(prevFrame, cur, w * h * 2); prevValid = true; prevX = x; prevY = y; }
+        return;
+    }
+    int sent = 0;
+    for (int r = 0; r < h; r++) {
+        uint16_t* a = cur + r * w; uint16_t* b = prevFrame + r * w;
+        bool any = false;
+        for (int c = 0; c < w;) {
+            if (a[c] == b[c]) { c++; continue; }
+            int start = c, end = c, gap = 0;
+            for (; c < w && gap < 16; c++) { if (a[c] != b[c]) { end = c; gap = 0; } else gap++; }
+            lcd.pushImage(x + start, y + r, end - start + 1, 1, (const lgfx::swap565_t*)(a + start));
+            any = true;
+        }
+        if (any) { memcpy(b, a, w * 2); if ((++sent & 7) == 0) { delayMicroseconds(stripGap); udfPoll(); } }
+    }
+}
+
 static LGFX_Sprite header(&lcd), side(&lcd), body(&lcd), full(&lcd), tabs(&lcd);
 
 static const uint16_t BG = rgb(10, 10, 18), PANEL = rgb(28, 28, 44), ROW = rgb(21, 21, 34),
@@ -274,12 +371,12 @@ static void drawHeader() {
          linked() && (pc.waiting || pc.achievement.length()) ? AMBERC : DIM, F18, textdatum_t::middle_right);
     header.drawRoundRect(656, 6, 136, 36, 10, rgb(90, 90, 130));
     text(header, sound ? "sonido: sí" : "sonido: no", 724, 25, sound ? TEXT : DIM, F18, textdatum_t::middle_center);
-    header.pushSprite(0, 0);
+    blit(header, 0, 0);
 }
 
 static void drawMascot(int x, int y) {
     mascot(side, currentLook());
-    side.pushSprite(x, y);
+    blitDiff(side, x, y);
 }
 
 static String tookText(int secs) {
@@ -326,8 +423,7 @@ static void drawSide() {
         bar(body, 34, 126, 160, 8, look.ctx);
     }
     lcd.setClipRect(0, 278, 228, 146);
-    body.pushSprite(0, 278);
-    lcd.clearClipRect();
+    blitClipped(body, 0, 278, 146);
     sigBody = "";          // the scratch buffer no longer holds the panel
 }
 
@@ -450,7 +546,7 @@ static void drawPanel() {
         if (pc.total > row + (c ? 1 : 0)) day += " · +" + String(pc.total - row - 1) + " sesiones";
         text(body, fit(body, day, 540, F14), 286, 361, DIM, F14, textdatum_t::top_center);
     }
-    body.pushSprite(228, 48);
+    blit(body, 228, 48);
 }
 
 static void drawWeek() {
@@ -496,7 +592,7 @@ static void drawWeek() {
         c = f >= 100 ? rgb(255, 80, 90) : f >= 80 ? AMBERC : GOOD;
     }
     text(full, pace, 400, 332, c, B26, textdatum_t::top_center);
-    full.pushSprite(0, 48);
+    blit(full, 0, 48);
 }
 
 static void drawClock() {
@@ -515,7 +611,7 @@ static void drawClock() {
     } else text(full, "Sin enlace con el PC", 400, 90, DIM, B26, textdatum_t::top_center);
     limit(full, 130, 236, "5 horas", pc.h5, left(pc.h5Left), 18000);
     limit(full, 130, 306, "Semana", pc.d7, left(pc.d7Left), 604800);
-    full.pushSprite(0, 48);
+    blit(full, 0, 48);
 }
 
 static void drawTabs() {
@@ -525,7 +621,7 @@ static void drawTabs() {
         if (i == page) tabs.fillRect(i * 267, 0, 266, 3, c565(CORAL));
         text(tabs, names[i], i * 267 + 133, 28, i == page ? TEXT : DIM, B26, textdatum_t::middle_center);
     }
-    tabs.pushSprite(0, 428);
+    blit(tabs, 0, 428);
 }
 
 // ── Alert: a session is waiting for you ─────────────────
@@ -540,6 +636,7 @@ static const Session* alertSession() {
 }
 
 static void drawAlert(const Session& s, bool whole) {
+    prevValid = false;
     if (whole) {
         lcd.fillScreen(BG);
         full.fillSprite(BG);
@@ -548,7 +645,7 @@ static void drawAlert(const Session& s, bool whole) {
         text(full, fit(full, s.why.length() ? s.why : String("Claude espera tu respuesta."), 440, B26), 8, 112, DIM, B26);
         text(full, s.model + (s.cacheLeft >= 0 ? " · caché " + cacheText(left(s.cacheLeft)) : String()), 8, 160, DIM, F18);
         text(full, "Toca la pantalla para cerrar el aviso", 8, 214, TEXT, F18);
-        full.pushSprite(&lcd, 330, 100, 0);
+        blit(full, 330, 100);
         for (int i = 0; i < 6; i++) lcd.drawRect(i, i, 800 - 2 * i, 480 - 2 * i, AMBERC);
     }
     Look look;
@@ -556,7 +653,7 @@ static void drawAlert(const Session& s, bool whole) {
     look.act = WAIT;
     look.body = cacheColor(left(s.cacheLeft), s.ttl);
     mascot(side, look);
-    side.pushSprite(60, 120);
+    blit(side, 60, 120);
 }
 
 static void beep() {
@@ -566,6 +663,7 @@ static void beep() {
 
 static void redraw() {
     sigHeader = sigState = sigBody = sigFull = "";
+    prevValid = false;
     drawHeader();
     drawTabs();
     if (page == PANEL_PAGE) { drawSide(); drawPanel(); }
@@ -607,6 +705,7 @@ void loop() {
     static bool alerting = false, was = false, off = false;
     const uint32_t now = millis();
     readPc();
+    udfPoll();
 #ifdef CHISPA_SHOT
     if (wantWho >= 0) { who = (Who)wantWho; wantWho = -1; }
     if (wantPage >= 0) { page = (Page)wantPage; wantPage = -1; redraw(); }
@@ -690,7 +789,7 @@ void loop() {
     }
     was = touching;
 
-    if (now - anim >= 90) {
+    if (now - anim >= (uint32_t)animMs) {
         anim = now;
         if (alerting) { if (const Session* s = alertSession()) drawAlert(*s, false); }
         else if (page == PANEL_PAGE) drawSide();
