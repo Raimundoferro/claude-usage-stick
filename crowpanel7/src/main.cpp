@@ -105,6 +105,7 @@ static void parse(const String& line) {
 #ifdef CHISPA_SHOT
     if (d["page"].is<int>()) { wantPage = d["page"]; return; }
     if (d["anim"].is<int>()) { forceAnim = d["anim"]; return; }
+    if (d["mascot"].is<int>()) { animSelect(d["mascot"]); return; }
 #endif
     if (d["hw"].is<JsonArray>()) {
         for (int i = 0; i < SLOTS; i++) {
@@ -304,7 +305,7 @@ static bool sound = true;
 static int  brightness = 0;
 static const uint8_t LEVELS[] = {0, 80, 160, 225};
 
-static uint32_t pokeUntil = 0, demoSince = 0;   // demo: hold a finger on Chamy
+static uint32_t pokeUntil = 0, demoSince = 0, mascotToast = 0;   // demo: hold a finger on Chamy
 static bool demo = false;
 
 static Act currentAct() {
@@ -397,6 +398,7 @@ static void drawSide() {
     if (f && f->secs >= 60 && linked()) detail = tookText(f->secs) + (detail.length() ? " · " + detail : String());
     if (shown == PARTY && !demo) detail = pc.achievement;
     if (demo) detail = "demostración · toca para salir";
+    if ((int32_t)(mascotToast - millis()) > 0) detail = String(mascotName[mascotNow]) + " · toca para cambiar";
     const String cache = cl < 0 ? String() : cl == 0 ? String("Caché fría") : "Caché caliente · " + cacheText(cl);
     if (!changed(sigState, title + detail + cache + pc.ctx)) return;
     body.fillSprite(BG);   // borrowed as a scratch buffer for the captions
@@ -675,7 +677,7 @@ void setup() {
     loadFonts();
     prefs.begin("chispa");
     sound = prefs.getBool("sound", true);
-    animBegin();
+    animBegin(prefs.getInt("mascot", 0));
     brightness = prefs.getInt("bright", 0) % 4;
     stc(LEVELS[brightness]);
     sprite(header, 800, 48);
@@ -753,6 +755,14 @@ void loop() {
         } else if (page == PANEL_PAGE && x >= 228 && y >= 274 && y < 406) {
             const int row = (y - 274) / 44;
             if (rowIds[row].length()) { pinned = rowIds[row]; drawPanel(); }
+        } else if (page == PANEL_PAGE && x < 228 && y >= 278 && y < 420) {   // tap the captions: next mascot
+            if (mascotCount > 1 && animSelect((mascotNow + 1) % mascotCount)) {
+                prefs.putInt("mascot", mascotNow);
+                mascotToast = now + 2500;
+                prevValid = false;
+                sigState = "";
+                beep();
+            }
         } else if (y >= 420) {
             page = (Page)min<int>(2, x / 267);
             redraw();

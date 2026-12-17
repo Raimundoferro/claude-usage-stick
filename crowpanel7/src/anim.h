@@ -8,19 +8,22 @@
 
 struct __attribute__((packed)) AnimEntry { uint16_t frames; uint8_t fps, tint; uint32_t table; };
 
+// The partition starts with a directory ("MSCT", count, then name[12] + offset per
+// mascot); each mascot is a block ("CHMY") whose offsets count from its own start.
 static const uint8_t* animBlob = nullptr;
 static const AnimEntry* animTable = nullptr;
 static int animCount = 0;
 static uint16_t animBack = 0;
 static bool animForce = false;   // the screen was repainted: draw the frame again
 
-static bool animBegin() {
-    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "anim");
-    if (!part) return false;
-    const void* ptr = nullptr;
-    spi_flash_mmap_handle_t handle;
-    if (esp_partition_mmap(part, 0, part->size, SPI_FLASH_MMAP_DATA, &ptr, &handle) != ESP_OK) return false;
-    const uint8_t* b = (const uint8_t*)ptr;
+static const uint8_t* mascotBase = nullptr;
+static int mascotCount = 0, mascotNow = 0;
+static char mascotName[4][13];
+static uint32_t mascotAt[4];
+
+static bool animSelect(int i) {
+    if (i < 0 || i >= mascotCount) return false;
+    const uint8_t* b = mascotBase + mascotAt[i];
     if (memcmp(b, "CHMY", 4)) return false;
     uint16_t head[4];
     memcpy(head, b + 4, 8);
@@ -29,17 +32,65 @@ static bool animBegin() {
     animBack = head[3];
     animBlob = b;
     animTable = (const AnimEntry*)(b + 12);
+    mascotNow = i;
+    animForce = true;
     return true;
 }
 
-// Rotation of the colours around the grey axis, in 1/256: turns the orange body
-// into another hue while leaving eyes, mouth and props alone.
-static void hueMatrix(float deg, int m[9]) {
-    const float c = cosf(deg * 0.0174533f), s = sinf(deg * 0.0174533f);
-    const float k[9] = {.213f + c * .787f - s * .213f, .715f - c * .715f - s * .715f, .072f - c * .072f + s * .928f,
-                        .213f - c * .213f + s * .143f, .715f + c * .285f + s * .140f, .072f - c * .072f - s * .283f,
-                        .213f - c * .213f - s * .787f, .715f - c * .715f + s * .715f, .072f + c * .928f + s * .072f};
-    for (int i = 0; i < 9; i++) m[i] = lroundf(k[i] * 256);
+static bool animBegin(int wanted) {
+    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, (esp_partition_subtype_t)0x40, "anim");
+    if (!part) return false;
+    const void* ptr = nullptr;
+    spi_flash_mmap_handle_t handle;
+    if (esp_partition_mmap(part, 0, part->size, SPI_FLASH_MMAP_DATA, &ptr, &handle) != ESP_OK) return false;
+    const uint8_t* b = (const uint8_t*)ptr;
+    if (memcmp(b, "MSCT", 4)) return false;
+    uint16_t n;
+    memcpy(&n, b + 4, 2);
+    if (n < 1 || n > 4) return false;
+    mascotBase = b;
+    mascotCount = n;
+    for (int i = 0; i < n; i++) {
+        memcpy(mascotName[i], b + 8 + 16 * i, 12);
+        mascotName[i][12] = 0;
+        memcpy(&mascotAt[i], b + 8 + 16 * i + 12, 4);
+    }
+    return animSelect(wanted >= 0 && wanted < n ? wanted : 0);
+}
+
+// Recolours a body pixel for a cooling cache: its hue moves along the path
+// orange -> red -> violet -> blue (25 degrees + deg) and it becomes more saturated,
+// keeping its brightness, so any base colour (even grey or ivory) takes the tint.
+static uint16_t recolor(uint16_t v, float k, float hueTarget) {
+    const float r = ((v >> 8) & 0xF8 | (v >> 13)) * (1 / 255.0f);
+    const float g = ((v >> 3) & 0xFC | ((v >> 9) & 3)) * (1 / 255.0f);
+    const float b = ((v << 3) & 0xF8 | ((v >> 2) & 7)) * (1 / 255.0f);
+    const float mx = fmaxf(r, fmaxf(g, b)), d = mx - fminf(r, fminf(g, b));
+    const float s0 = mx > 0 ? d / mx : 0;
+    float h;
+    if (d < 1e-4f) {
+        h = hueTarget;
+    } else {
+        float h0 = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d;
+        h0 *= 60;
+        if (h0 < 0) h0 += 360;
+        const float dh = fmodf(hueTarget - h0 + 540, 360) - 180;
+        h = h0 + dh * k;
+    }
+    const float s = s0 + (fmaxf(s0, 0.85f) - s0) * k;
+    h = fmodf(h + 360, 360) / 60;
+    const int i = (int)h;
+    const float f = h - i, p = mx * (1 - s), q = mx * (1 - s * f), t = mx * (1 - s * (1 - f));
+    float nr, ng, nb;
+    switch (i) {
+        case 0: nr = mx; ng = t; nb = p; break;
+        case 1: nr = q; ng = mx; nb = p; break;
+        case 2: nr = p; ng = mx; nb = t; break;
+        case 3: nr = p; ng = q; nb = mx; break;
+        case 4: nr = t; ng = p; nb = mx; break;
+        default: nr = mx; ng = p; nb = q; break;
+    }
+    return rgb((int)(nr * 255 + .5f), (int)(ng * 255 + .5f), (int)(nb * 255 + .5f));
 }
 
 // How far to turn the body's hue for a cache with `left` seconds of a `ttl`:
@@ -56,9 +107,8 @@ static void decodeFrame(LGFX_Sprite& g, const uint8_t* f, bool tint, float deg) 
     uint16_t* buf = (uint16_t*)g.getBuffer();
     const int w = g.width(), h = g.height();
     g.fillSprite(animBack);
-    int m[9];
     const bool turn = tint && fabsf(deg) > 1.5f;
-    if (turn) hueMatrix(deg, m);
+    const float k = fminf(1.0f, fabsf(deg) / 40.0f), hueTarget = fmodf(25.0f + deg + 360, 360);
     for (int y = 0; y < h; y++) {
         int runs = *f++;
         while (runs--) {
@@ -69,16 +119,8 @@ static void decodeFrame(LGFX_Sprite& g, const uint8_t* f, bool tint, float deg) 
                 memcpy(dst, f, len * 2);
             } else {
                 for (int i = 0; i < len; i++) {
-                    int v = (f[2 * i] << 8) | f[2 * i + 1];
-                    int r = (v >> 8) & 0xF8, gr = (v >> 3) & 0xFC, b = (v << 3) & 0xF8;
-                    r |= r >> 5; gr |= gr >> 6; b |= b >> 5;
-                    // body orange: reddish-yellow hue and strongly saturated
-                    if (r > gr && gr > b && (r - b) * 10 > 7 * r && (gr - b) * 15 >= 2 * (r - b) && (gr - b) * 10 <= 7 * (r - b)) {
-                        const int nr = constrain((m[0] * r + m[1] * gr + m[2] * b) >> 8, 0, 255);
-                        const int ng = constrain((m[3] * r + m[4] * gr + m[5] * b) >> 8, 0, 255);
-                        const int nb = constrain((m[6] * r + m[7] * gr + m[8] * b) >> 8, 0, 255);
-                        v = rgb(nr, ng, nb);
-                    }
+                    uint16_t v = (f[2 * i] << 8) | f[2 * i + 1];
+                    if (v & 0x20) v = recolor(v, k, hueTarget);   // lowest bit of green: part of the body
                     dst[i] = __builtin_bswap16(v);
                 }
             }
@@ -101,7 +143,7 @@ static bool animFrame(LGFX_Sprite& g, Act a, float deg) {
         g.setTextDatum(textdatum_t::middle_center);
         g.setTextColor(rgb(160, 160, 190));
         g.setFont(&F18.face); g.drawString("Faltan las animaciones", g.width() / 2, 100);
-        g.setFont(&F14.face); g.drawString("Carga anim/chamy.bin", g.width() / 2, 126);
+        g.setFont(&F14.face); g.drawString("Carga anim/mascotas.bin", g.width() / 2, 126);
         return true;
     }
     const AnimEntry& e = animTable[a];
