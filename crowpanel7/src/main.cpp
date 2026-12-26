@@ -16,9 +16,18 @@ struct Session {
     String branch, ask, task;
     int    dirty = 0, secs = -1, done = 0, total = 0, added = -1, removed = 0;
     float  usd = -1;
-    int  ctx = -1, cacheLeft = -1, ttl = 3600;
+    int  ctx = -1, cacheLeft = -1, ttl = 3600, agents = 0;   // agents: how many are running for this session
 };
-static const int MAX_SESSIONS = 4, SLOTS = 84;   // 84 slots of 2 h = one week
+// A sub-agent of one of the open sessions
+struct Agent {
+    String project, type, task, model, target;
+    bool running = false;
+    Act  act = THINK;
+    int  secs = 0;
+    long tok = 0;
+    float usd = -1;
+};
+static const int MAX_SESSIONS = 4, MAX_AGENTS = 8, SLOTS = 84;   // 84 slots of 2 h = one week
 
 static struct {
     uint32_t t = 0;            // local time, seconds since 1970
@@ -33,6 +42,10 @@ static struct {
     int      cacheLeft = -1, ttl = 3600, ctx = -1;
     int      n = 0, total = 0, busy = 0, waiting = 0;
     Session  s[MAX_SESSIONS];
+    Agent    ag[MAX_AGENTS];
+    int      nag = 0, agRunning = 0, agFinished = 0;   // totals count every agent, also those not sent
+    long     agTokens = 0;
+    float    agCost = 0;
     int8_t   hist7[SLOTS], hist5[SLOTS];
     uint32_t rxMs = 0;
     bool     seen = false;
@@ -144,7 +157,18 @@ static void parse(const String& line) {
         s.task = o["task"] | "";  s.done = o["done"] | 0;     s.total = o["total"] | 0;
         s.added = o["add"] | -1;  s.removed = o["del"] | 0;   s.usd = o["usd"] | -1.0f;
         s.ctx = o["ctx"] | -1; s.cacheLeft = o["cl"] | -1; s.ttl = o["ttl"] | 3600;
+        s.agents = o["na"] | 0;
     }
+    pc.nag = 0;
+    for (JsonObject o : d["ag"].as<JsonArray>()) {
+        if (pc.nag == MAX_AGENTS) break;
+        Agent& a = pc.ag[pc.nag++];
+        a.project = o["n"] | "";  a.type = o["t"] | "";  a.task = o["d"] | "";
+        a.model = o["m"] | "";   a.target = o["x"] | "";  a.running = (o["r"] | 0) != 0;
+        a.act = actFrom(o["a"] | "think");  a.secs = o["secs"] | 0;  a.tok = o["tok"] | 0L;  a.usd = o["usd"] | -1.0f;
+    }
+    pc.agRunning = d["agt"]["r"] | 0;  pc.agFinished = d["agt"]["f"] | 0;
+    pc.agTokens = d["agt"]["tk"] | 0L;  pc.agCost = d["agt"]["usd"] | 0.0f;
     pc.rxMs = millis();
     pc.seen = true;
 }
@@ -154,7 +178,7 @@ static void readPc() {
     while (Serial.available()) {
         char c = Serial.read();
         if (c == '\n') { if (line.length()) parse(line); line = ""; }
-        else if (line.length() < 6000) line += c;
+        else if (line.length() < 7600) line += c;
     }
 }
 
@@ -299,7 +323,8 @@ static void limit(LGFX_Sprite& g, int x, int y, const char* name, float pct, int
 }
 
 // ── Screens ─────────────────────────────────────────────
-enum Page { PANEL_PAGE, WEEK_PAGE, CLOCK_PAGE };
+enum Page { PANEL_PAGE, AGENTS_PAGE, WEEK_PAGE, CLOCK_PAGE };
+static const int PAGES = 4, TAB_W = 800 / PAGES;
 static Page page = PANEL_PAGE;
 static bool sound = true;
 static int  brightness = 0;
@@ -487,6 +512,7 @@ static void card(const Session& s) {
     String facts = s.state == 'b' && s.secs >= 0 ? "Lleva " + tookText(s.secs) : String(wait ? "Te espera" : "En reposo");
     if (s.added >= 0) facts += "   ·   +" + String(s.added) + " / -" + String(s.removed) + " líneas";
     if (s.usd >= 0) facts += "   ·   " + String(s.usd, 2) + " $ equivalentes";
+    if (s.agents) facts += "   ·   " + String(s.agents) + (s.agents == 1 ? " agente" : " agentes");
     text(body, fit(body, facts, 506, F14), 32, 196, DIM, F14);
 }
 
@@ -499,7 +525,7 @@ static void drawPanel() {
         sig += q.id + q.name + q.model + q.state + (int)q.act + q.ctx + cacheText(left(q.cacheLeft));
     }
     if (c) sig += c->branch + c->dirty + c->ask + c->task + c->done + c->total + c->added + c->removed +
-                  String(c->usd, 2) + tookText(c->secs);
+                  String(c->usd, 2) + tookText(c->secs) + c->agents;
     if (!changed(sigBody, sig)) return;
     body.fillSprite(BG);
     compact(8, "5 horas", pc.h5, left(pc.h5Left), 18000, pc.eta5);
@@ -540,6 +566,62 @@ static void drawPanel() {
         text(body, fit(body, day, 540, F14), 286, 361, DIM, F14, textdatum_t::top_center);
     }
     blit(body, 228, 48);
+}
+
+// ── Agents: what each sub-agent is for and what it has used ──
+static void drawAgents() {
+    String sig = String("g") + linked() + pc.nag + '/' + pc.agRunning + '/' + pc.agFinished + '/' + pc.agTokens / 1000 + '/' + (int)(pc.agCost * 100);
+    for (int i = 0; i < pc.nag; i++) {
+        const Agent& a = pc.ag[i];
+        sig += a.project + a.type + a.task + a.target + a.running + (int)a.act + tookText(a.secs) + a.tok / 1000 +
+               (int)(a.usd * 100);
+    }
+    if (!changed(sigFull, sig)) return;
+    full.fillSprite(BG);
+    text(full, "Agentes", 16, 8, TEXT, B26);
+    if (!pc.nag || !linked()) {
+        text(full, linked() ? "Sin agentes en marcha" : "Esperando al PC…", 400, 160, DIM, B26, textdatum_t::middle_center);
+        if (linked())
+            text(full, "Cuando una sesión lance agentes aparecerán aquí con su tarea y lo que consumen.", 400, 204, DIM, F18,
+                 textdatum_t::middle_center);
+        blit(full, 0, 48);
+        return;
+    }
+    const int shown = min(pc.nag, 7), running = pc.agRunning, finished = pc.agFinished;
+    String sum = String(running) + " en marcha";
+    if (finished) sum += " · " + String(finished) + (finished == 1 ? " terminado" : " terminados");
+    sum += " · " + thousands(pc.agTokens) + " tokens · " + String(pc.agCost, 2) + " $ en total";
+    if (running + finished > shown) sum += " · +" + String(running + finished - shown) + " sin mostrar";
+    text(full, fit(full, sum, 430, F14), 150, 18, DIM, F14);
+    text(full, "tiempo", 636, 22, DIM, F14, textdatum_t::top_right);
+    text(full, "tokens", 708, 22, DIM, F14, textdatum_t::top_right);
+    text(full, "coste", 786, 22, DIM, F14, textdatum_t::top_right);
+    for (int i = 0; i < shown; i++) {
+        const Agent& a = pc.ag[i];
+        const int y = 48 + i * 46;
+        const uint16_t main = a.running ? TEXT : DIM;
+        full.fillSmoothRoundRect(8, y, 784, 42, 10, ROW);
+        if (a.running) {
+            disc(full, 28, y + 21, 5, GREEN);
+        } else {   // a tick
+            stroke(full, 22, y + 21, 27, y + 26, 2.5f, RGB{143, 192, 255});
+            stroke(full, 27, y + 26, 35, y + 15, 2.5f, RGB{143, 192, 255});
+        }
+        text(full, fit(full, a.type, 208, B18), 48, y + 3, main, B18);
+        text(full, fit(full, a.task, 274, F18), 262, y + 5, main, F18);
+        String info = a.model + " · " + a.project;
+        if (a.running) {
+            info += String(" · ") + (a.act == WEB ? "Buscando" : ACT_NAME[a.act]);
+            if (a.target.length()) info += " " + a.target;
+        } else {
+            info += " · terminado";
+        }
+        text(full, fit(full, info, 480, F14), 48, y + 24, DIM, F14);
+        text(full, tookText(a.secs), 636, y + 21, main, F18, textdatum_t::middle_right);
+        text(full, thousands(a.tok), 708, y + 21, main, F18, textdatum_t::middle_right);
+        text(full, a.usd >= 0 ? String(a.usd, 2) + " $" : String("—"), 786, y + 21, main, F18, textdatum_t::middle_right);
+    }
+    blit(full, 0, 48);
 }
 
 static void drawWeek() {
@@ -607,12 +689,16 @@ static void drawClock() {
     blit(full, 0, 48);
 }
 
+static int agentsRunning() { return linked() ? pc.agRunning : 0; }
+
 static void drawTabs() {
     tabs.fillSprite(rgb(20, 20, 31));
-    static const char* names[] = {"Panel", "Semana", "Reloj"};
-    for (int i = 0; i < 3; i++) {
-        if (i == page) tabs.fillRect(i * 267, 0, 266, 3, c565(CORAL));
-        text(tabs, names[i], i * 267 + 133, 28, i == page ? TEXT : DIM, B26, textdatum_t::middle_center);
+    static const char* names[] = {"Panel", "Agentes", "Semana", "Reloj"};
+    for (int i = 0; i < PAGES; i++) {
+        if (i == page) tabs.fillRect(i * TAB_W, 0, TAB_W - 1, 3, c565(CORAL));
+        String name = names[i];
+        if (i == AGENTS_PAGE && agentsRunning()) name += " · " + String(agentsRunning());
+        text(tabs, name, i * TAB_W + TAB_W / 2, 28, i == page ? TEXT : DIM, B26, textdatum_t::middle_center);
     }
     blit(tabs, 0, 428);
 }
@@ -657,6 +743,7 @@ static void redraw() {
     drawHeader();
     drawTabs();
     if (page == PANEL_PAGE) { drawSide(); drawPanel(); }
+    else if (page == AGENTS_PAGE) drawAgents();
     else if (page == WEEK_PAGE) drawWeek();
     else drawClock();
 }
@@ -764,7 +851,7 @@ void loop() {
                 beep();
             }
         } else if (y >= 420) {
-            page = (Page)min<int>(2, x / 267);
+            page = (Page)min<int>(PAGES - 1, x / TAB_W);
             redraw();
         } else if (y < 56 && x > 640) {
             sound = !sound;
@@ -790,7 +877,10 @@ void loop() {
     if (!alerting && now - beat >= 1000) {
         beat = now;
         drawHeader();
+        static int tabAgents = -1;
+        if (agentsRunning() != tabAgents) { tabAgents = agentsRunning(); drawTabs(); }
         if (page == PANEL_PAGE) drawPanel();
+        else if (page == AGENTS_PAGE) drawAgents();
         else if (page == WEEK_PAGE) drawWeek();
         else drawClock();
     }

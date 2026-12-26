@@ -22,6 +22,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import agents
 import extras
 
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -228,6 +229,7 @@ class Feed:
         self.requests = {}    # session id -> (last thing typed, when)
         self.busy_since = {}  # session id -> fallback for the start of the turn
         self.today = extras.Today(CLAUDE)
+        self.agents = agents.Agents(CLAUDE)
         self.achievements = unlocked_achievements()
         self.achievement = ("", 0)  # title and until when to celebrate it
         saved = read_json(HISTORY) or {}
@@ -258,6 +260,17 @@ class Feed:
                "open": len(sessions), "busy": states.count("busy"), "waiting": states.count("waiting"), "s": []}
         msg["h5"], msg["h5_left"] = self.limit("five_hour")
         msg["d7"], msg["d7_left"] = self.limit("seven_day")
+        names = [(x.get("sessionId", ""), os.path.basename((x.get("cwd") or "").rstrip("\\/")), x.get("status"))
+                 for x in sessions]
+        try:
+            team = self.agents.update(names, now)
+        except Exception:   # a odd file must not stop the rest of the screen
+            team = []
+            self.agents.totals = {"r": 0, "f": 0, "tk": 0, "usd": 0.0}
+        running = {}
+        for agent in team:
+            if agent["r"]:
+                running[agent["id"]] = running.get(agent["id"], 0) + 1
         rows = []
         for session in sessions:
             sid = session.get("sessionId", "")
@@ -274,6 +287,8 @@ class Feed:
                 row["a"] = "wait"
             elif now - self.was_busy.get(sid, 0) < 8:
                 row["a"] = "done"
+            if running.get(sid[:8]):
+                row["na"] = running[sid[:8]]
             if session.get("waitingFor"):
                 row["why"] = str(session["waitingFor"])[:60]
             recent = from_transcript(entries)
@@ -306,6 +321,7 @@ class Feed:
         if rows:
             ordered.sort(key=lambda r: r["id"] != msg["focus"])
         msg["s"] = ordered[:4]
+        msg["ag"], msg["agt"] = team, self.agents.totals
         msg["today"] = self.today.update()
         msg["eta5"] = self.runs_out(msg["h5"], msg["h5_left"])
 
@@ -317,6 +333,8 @@ class Feed:
             self.achievements = unlocked
         if now < self.achievement[1]:
             msg["ach"] = self.achievement[0]
+        while msg["ag"] and len(encode(msg)) > 7000:   # the screen drops lines longer than that
+            msg["ag"].pop()
         self.record(msg)
         return msg
 

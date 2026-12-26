@@ -24,6 +24,7 @@ Ayuda a la persona a instalarlo. Habla en su idioma y pide confirmación antes d
 | `crowpanel7/tools/mkanim.py` | Convierte los PNG de las mascotas elegidas en `anim/mascotas.bin`, que va a la flash |
 | `crowpanel7/tools/cambiar-mascotas.py` | Convierte y carga en la pantalla las dos mascotas que elijas |
 | `companion/chispa.py` | Programa del PC; detecta la pantalla por USB y le envía los datos |
+| `companion/agents.py` | Lee los subagentes de cada sesión: tarea, consumo y coste |
 | `companion/extras.py` | Git, lista de tareas, última petición, actividad del día y racha |
 | `companion/statusline.js` | Barra de estado de Claude Code; guarda los datos que lee `chispa.py` |
 
@@ -58,8 +59,9 @@ La pantalla debe mostrar el panel con el modelo en uso y los límites. Si arriba
 
 ## Qué se ve
 
-- **Pestañas** (abajo): Panel, Semana (historial de 7 días y ritmo) y Reloj.
+- **Pestañas** (abajo): Panel, Agentes, Semana (historial de 7 días y ritmo) y Reloj.
 - **Mascota** (izquierda; Chamy, astronauta, gato o robot, dos cargadas a la vez): 19 animaciones. Según lo que hace Claude: piensa, programa, ejecuta, lee, busca, usa agentes, responde, espera, termina o se marea con un error. Según el estado: caché fría, contexto casi lleno o al límite, cerca del límite de uso, logro desbloqueado (los de Claude Launcher, si lo tienes) y cuando lo tocas. El cuerpo cambia de color (rojo, violeta, azul) según se enfría la caché.
+- **Agentes** (pestaña): los subagentes de Claude Code de tus sesiones abiertas, con su tipo, su tarea, el proyecto y el modelo, qué hacen ahora, cuánto llevan, los tokens (sin contar la caché leída) y el coste equivalente. Los que terminan se quedan 10 minutos con una marca. En la ficha de la sesión aparece «· 3 agentes» mientras corren.
 - **Ficha de la sesión**: rama de git y archivos sin commit, tu petición o la tarea en curso, duración, líneas y coste equivalente.
 - **Límites**: barras de 5 horas y semana con marca de ritmo y, si vas a agotar las 5 horas, cuándo.
 - **Pie**: respuestas, tokens y proyectos de hoy, y tu racha.
